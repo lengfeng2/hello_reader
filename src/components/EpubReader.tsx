@@ -42,32 +42,44 @@ export const EpubReader: React.FC<EpubReaderProps> = ({
     });
     renditionRef.current = rendition;
 
+    // 添加超时机制
+    const loadTimeout = setTimeout(() => {
+      console.warn('EPUB loading timeout');
+      setLoading(false);
+    }, 30000);
+
     // 加载书籍
     rendition.display()
       .then(() => {
+        clearTimeout(loadTimeout);
         setInitialized(true);
         setLoading(false);
         
-        // 解析目录
-        return book.loaded.navigation;
-      })
-      .then((navigation) => {
-        if (navigation && navigation.toc) {
-          const chapters: Chapter[] = navigation.toc.map((item, index) => ({
-            id: uuidv4(),
-            title: item.label,
-            page: index + 1,
-            level: item.parent ? 2 : 1,
-          }));
-          
-          const toc: TOC = {
-            bookId: 'epub-temp',
-            chapters,
-          };
-          onTOCReady(toc);
-        }
+        // 解析目录（独立的 Promise 链）
+        book.loaded.navigation
+          .then((navigation) => {
+            if (navigation && navigation.toc) {
+              const chapters: Chapter[] = navigation.toc.map((item, index) => ({
+                id: uuidv4(),
+                title: item.label,
+                page: index + 1,
+                level: item.parent ? 2 : 1,
+              }));
+              
+              const toc: TOC = {
+                bookId: 'epub-temp',
+                chapters,
+              };
+              onTOCReady(toc);
+            }
+          })
+          .catch((navError) => {
+            console.warn('Failed to load EPUB navigation:', navError);
+            // 导航加载失败不影响阅读
+          });
       })
       .catch((error) => {
+        clearTimeout(loadTimeout);
         console.error('Failed to load EPUB:', error);
         setLoading(false);
       });

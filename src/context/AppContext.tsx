@@ -104,11 +104,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCurrentBookState(book);
     
     if (book) {
-      // 从 IndexedDB 加载文件
-      const bookWithFile = await storageService.getBookWithFile(book.id);
-      if (bookWithFile) {
-        setCurrentBookFile(bookWithFile.file);
-      } else {
+      try {
+        // 从 IndexedDB 加载文件
+        const bookWithFile = await storageService.getBookWithFile(book.id);
+        if (bookWithFile) {
+          setCurrentBookFile(bookWithFile.file);
+        } else {
+          setCurrentBookFile(null);
+        }
+      } catch (error) {
+        console.error('Failed to load book file:', error);
         setCurrentBookFile(null);
       }
     } else {

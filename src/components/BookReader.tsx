@@ -42,11 +42,13 @@ export const BookReader: React.FC = () => {
     if (!currentBook) {
       // 没有选中的书
       setIsLoading(false);
-    } else if (currentBookFile !== undefined) {
+    } else if (currentBookFile === undefined) {
+      // 文件正在加载中
+      setIsLoading(true);
+    } else {
       // 文件已经被加载（可能是 null 表示失败）
       setIsLoading(false);
     }
-    // 否则，继续等待
   }, [currentBook, currentBookFile]);
 
   // 根据书籍格式选择当前的导航
