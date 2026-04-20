@@ -111,18 +111,26 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
       
       // 计算缩放比例以适应容器
       const container = containerRef.current;
+      let currentScale = scale;
+      
       if (container) {
         const containerWidth = container.clientWidth - 40;
-        const viewport = page.getViewport({ scale: 1 });
-        const newScale = containerWidth / viewport.width;
-        setScale(Math.min(newScale, 2));
+        const viewport1 = page.getViewport({ scale: 1 });
+        const newScale = containerWidth / viewport1.width;
+        currentScale = Math.min(newScale, 2);
+        if (currentScale !== scale) {
+          setScale(currentScale);
+        }
       }
       
-      const viewport = page.getViewport({ scale });
+      const viewport = page.getViewport({ scale: currentScale });
       const canvas = canvasRef.current;
       const context = canvas.getContext('2d');
       
-      if (!context) return;
+      if (!context) {
+        setPageRendering(false);
+        return;
+      }
       
       canvas.height = viewport.height;
       canvas.width = viewport.width;
@@ -138,8 +146,9 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
       setPageRendering(false);
       
       if (pageNumPending !== null) {
-        renderPage(pageNumPending);
+        const nextPage = pageNumPending;
         setPageNumPending(null);
+        renderPage(nextPage);
       }
     } catch (error) {
       console.error('Failed to render page:', error);
@@ -156,7 +165,7 @@ export const PdfReader: React.FC<PdfReaderProps> = ({
         renderPage(currentPage);
       }
     }
-  }, [pdfDoc, currentPage, scale]);
+  }, [pdfDoc, currentPage]);
 
   // 监听文本选择
   useEffect(() => {

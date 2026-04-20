@@ -5,7 +5,7 @@ import { storageService } from '../services/storage';
 interface AppContextType {
   books: Book[];
   currentBook: Book | null;
-  currentBookFile: File | null;
+  currentBookFile: File | null | undefined;
   bookmarks: Bookmark[];
   notes: Note[];
   translatorConfig: TranslatorConfig | null;
@@ -53,7 +53,7 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [books, setBooks] = useState<Book[]>([]);
   const [currentBook, setCurrentBookState] = useState<Book | null>(null);
-  const [currentBookFile, setCurrentBookFile] = useState<File | null>(null);
+  const [currentBookFile, setCurrentBookFile] = useState<File | null | undefined>(undefined);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [translatorConfig, setTranslatorConfig] = useState<TranslatorConfig | null>(null);
