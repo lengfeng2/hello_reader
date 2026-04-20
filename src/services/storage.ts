@@ -8,12 +8,65 @@ const STORAGE_KEYS = {
   TOCS: 'hello_reader_tocs',
 };
 
+// 辅助函数：将日期字符串转换为 Date 对象
+const parseDateFields = <T>(obj: any, dateFields: string[]): T => {
+  if (!obj) return obj;
+  
+  const parsed = { ...obj };
+  dateFields.forEach(field => {
+    if (parsed[field] && typeof parsed[field] === 'string') {
+      parsed[field] = new Date(parsed[field]);
+    }
+  });
+  
+  return parsed as T;
+};
+
+// 迁移旧数据格式到新格式
+const migrateBookData = (book: any): Book | null => {
+  // 检查是否是新格式（有 fileData）
+  if (book.fileData) {
+    return parseDateFields<Book>(book, ['addedAt', 'lastReadAt']);
+  }
+  
+  // 检查是否是旧格式（有 file 或 filePath）
+  if (book.file || book.filePath) {
+    console.warn(`检测到旧格式的图书数据: ${book.title}，需要重新导入`);
+    // 旧格式无法恢复，因为 File 对象无法被序列化
+    // 返回 null 表示需要重新导入
+    return null;
+  }
+  
+  return null;
+};
+
 export const storageService = {
   // Books
   getBooks: (): Book[] => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.BOOKS);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      
+      const books = JSON.parse(data);
+      const migratedBooks: Book[] = [];
+      const booksToRemove: string[] = [];
+      
+      books.forEach((book: any) => {
+        const migrated = migrateBookData(book);
+        if (migrated) {
+          migratedBooks.push(migrated);
+        } else {
+          booksToRemove.push(book.id);
+        }
+      });
+      
+      // 如果有旧数据，更新存储
+      if (booksToRemove.length > 0) {
+        console.warn(`移除了 ${booksToRemove.length} 个旧格式的图书数据，请重新导入`);
+        storageService.saveBooks(migratedBooks);
+      }
+      
+      return migratedBooks;
     } catch {
       return [];
     }
@@ -53,7 +106,12 @@ export const storageService = {
   getBookmarks: (): Bookmark[] => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.BOOKMARKS);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      
+      const bookmarks = JSON.parse(data);
+      return bookmarks.map((bookmark: any) => 
+        parseDateFields<Bookmark>(bookmark, ['createdAt'])
+      );
     } catch {
       return [];
     }
@@ -87,7 +145,12 @@ export const storageService = {
   getNotes: (): Note[] => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.NOTES);
-      return data ? JSON.parse(data) : [];
+      if (!data) return [];
+      
+      const notes = JSON.parse(data);
+      return notes.map((note: any) => 
+        parseDateFields<Note>(note, ['createdAt', 'updatedAt'])
+      );
     } catch {
       return [];
     }

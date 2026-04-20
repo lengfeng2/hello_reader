@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { EpubReader, useEpubNavigation } from './EpubReader';
 import { PdfReader, usePdfNavigation } from './PdfReader';
@@ -9,6 +9,18 @@ import { SettingsPanel } from './SettingsPanel';
 import { TranslationPanel } from './TranslationPanel';
 import { TOC, Note, Bookmark } from '../types';
 import { v4 as uuidv4 } from 'uuid';
+
+// 从 Base64 创建 File 对象
+const base64ToFile = (base64: string, fileName: string, fileType: string): File => {
+  const byteString = atob(base64);
+  const byteNumbers = new Array(byteString.length);
+  for (let i = 0; i < byteString.length; i++) {
+    byteNumbers[i] = byteString.charCodeAt(i);
+  }
+  const byteArray = new Uint8Array(byteNumbers);
+  const blob = new Blob([byteArray], { type: fileType });
+  return new File([blob], fileName, { type: fileType });
+};
 
 export const BookReader: React.FC = () => {
   const {
@@ -21,6 +33,17 @@ export const BookReader: React.FC = () => {
     addNote,
     isSidebarOpen,
   } = useAppContext();
+
+  // 从 Base64 数据创建 File 对象
+  const file = useMemo(() => {
+    if (!book || !book.fileData) return null;
+    try {
+      return base64ToFile(book.fileData, book.fileName, book.fileType);
+    } catch (error) {
+      console.error('Base64 转换失败:', error);
+      return null;
+    }
+  }, [book]);
 
   // 目录状态
   const [toc, setToc] = useState<TOC | null>(null);
@@ -154,10 +177,13 @@ export const BookReader: React.FC = () => {
 
   // 渲染对应的阅读器
   const renderReader = () => {
-    if (!book || !book.file) {
+    if (!book || !file) {
       return (
         <div className="flex items-center justify-center h-full">
-          <p className="text-gray-500">无法加载书籍</p>
+          <div className="text-center">
+            <p className="text-gray-500 mb-2">无法加载书籍</p>
+            <p className="text-sm text-gray-400">请检查文件是否完整</p>
+          </div>
         </div>
       );
     }
@@ -166,7 +192,7 @@ export const BookReader: React.FC = () => {
       case 'epub':
         return (
           <EpubReader
-            file={book.file}
+            file={file}
             currentPage={epubNav.currentPage}
             totalPages={epubNav.totalPages}
             onPageChange={handlePageChange}
@@ -177,7 +203,7 @@ export const BookReader: React.FC = () => {
       case 'pdf':
         return (
           <PdfReader
-            file={book.file}
+            file={file}
             currentPage={pdfNav.currentPage}
             totalPages={pdfNav.totalPages}
             onPageChange={handlePageChange}
@@ -188,7 +214,7 @@ export const BookReader: React.FC = () => {
       case 'mobi':
         return (
           <TextReader
-            file={book.file}
+            file={file}
             format="mobi"
             currentPage={textNav.currentPage}
             totalPages={textNav.totalPages}

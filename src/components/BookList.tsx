@@ -1,36 +1,91 @@
 import React, { useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Book, FileText, Upload, Trash2, BookOpen } from 'lucide-react';
+import { Book, FileText, Upload, Trash2, BookOpen, Settings } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { Book as BookType } from '../types';
+import { SettingsPanel } from './SettingsPanel';
+
+// 将 File 转换为 Base64 字符串
+const fileToBase64 = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      // 去掉 data:application/...;base64, 前缀
+      const base64 = result.split(',')[1];
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+};
+
+// 从 Base64 创建 File 对象
+export const base64ToFile = (base64: string, fileName: string, fileType: string): File => {
+  const byteString = atob(base64);
+  const byteNumbers = new Array(byteString.length);
+  for (let i = 0; i < byteString.length; i++) {
+    byteNumbers[i] = byteString.charCodeAt(i);
+  }
+  const byteArray = new Uint8Array(byteNumbers);
+  const blob = new Blob([byteArray], { type: fileType });
+  return new File([blob], fileName, { type: fileType });
+};
 
 export const BookList: React.FC = () => {
-  const { books, addBook, deleteBook, setCurrentBook, setIsReading } = useAppContext();
+  const { 
+    books, 
+    addBook, 
+    deleteBook, 
+    setCurrentBook, 
+    setIsReading,
+    isSettingsOpen,
+    toggleSettings,
+  } = useAppContext();
   const [dragOver, setDragOver] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
 
   const handleFileSelect = async (files: FileList) => {
-    for (const file of Array.from(files)) {
-      const extension = file.name.toLowerCase().split('.').pop();
-      if (!['epub', 'pdf', 'mobi'].includes(extension || '')) {
-        alert(`不支持的文件格式: ${file.name}`);
-        continue;
+    setIsLoading(true);
+    try {
+      for (const file of Array.from(files)) {
+        const extension = file.name.toLowerCase().split('.').pop();
+        if (!['epub', 'pdf', 'mobi'].includes(extension || '')) {
+          alert(`不支持的文件格式: ${file.name}`);
+          continue;
+        }
+
+        // 转换文件为 Base64
+        const base64Data = await fileToBase64(file);
+
+        // 确定文件类型
+        let fileType = 'application/octet-stream';
+        if (extension === 'epub') fileType = 'application/epub+zip';
+        else if (extension === 'pdf') fileType = 'application/pdf';
+        else if (extension === 'mobi') fileType = 'application/x-mobipocket-ebook';
+
+        const book: BookType = {
+          id: uuidv4(),
+          title: file.name.replace(/\.[^/.]+$/, ''),
+          author: '未知作者',
+          format: extension as 'epub' | 'pdf' | 'mobi',
+          fileSize: file.size,
+          progress: 0,
+          addedAt: new Date(),
+          totalPages: 0,
+          currentPage: 0,
+          fileData: base64Data,
+          fileName: file.name,
+          fileType: fileType,
+        };
+
+        addBook(book);
       }
-
-      const book: BookType = {
-        id: uuidv4(),
-        title: file.name.replace(/\.[^/.]+$/, ''),
-        author: '未知作者',
-        format: extension as 'epub' | 'pdf' | 'mobi',
-        fileSize: file.size,
-        progress: 0,
-        addedAt: new Date(),
-        totalPages: 0,
-        currentPage: 0,
-        file: file,
-        filePath: file.name,
-      };
-
-      addBook(book);
+    } catch (error) {
+      console.error('文件处理错误:', error);
+      alert('文件导入失败，请重试');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -85,6 +140,13 @@ export const BookList: React.FC = () => {
               <p className="text-gray-500">网页版电子书阅读器</p>
             </div>
           </div>
+          <button
+            onClick={toggleSettings}
+            className="flex items-center gap-2 px-4 py-2 bg-white rounded-lg shadow-sm border border-gray-200 hover:border-accent hover:text-accent transition-colors"
+          >
+            <Settings className="w-5 h-5" />
+            <span className="font-medium">设置</span>
+          </button>
         </div>
 
         {/* Upload Section */}
@@ -217,6 +279,10 @@ export const BookList: React.FC = () => {
           </div>
         )}
       </div>
+      {/* 设置面板 */}
+      {isSettingsOpen && (
+        <SettingsPanel onClose={toggleSettings} />
+      )}
     </div>
   );
 };

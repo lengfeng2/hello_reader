@@ -10,8 +10,9 @@ export interface Book {
   lastReadAt?: Date;
   totalPages: number;
   currentPage: number;
-  file: File | null;
-  filePath: string;
+  fileData: string;
+  fileName: string;
+  fileType: string;
 }
 
 export interface Bookmark {
