@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAppContext } from '../context/AppContext';
 import { EpubReader, useEpubNavigation } from './EpubReader';
 import { PdfReader, usePdfNavigation } from './PdfReader';
@@ -7,24 +7,13 @@ import { ReaderToolbar } from './ReaderToolbar';
 import { Sidebar } from './Sidebar';
 import { SettingsPanel } from './SettingsPanel';
 import { TranslationPanel } from './TranslationPanel';
-import { TOC, Note, Bookmark } from '../types';
+import { TOC, Note } from '../types';
 import { v4 as uuidv4 } from 'uuid';
-
-// 从 Base64 创建 File 对象
-const base64ToFile = (base64: string, fileName: string, fileType: string): File => {
-  const byteString = atob(base64);
-  const byteNumbers = new Array(byteString.length);
-  for (let i = 0; i < byteString.length; i++) {
-    byteNumbers[i] = byteString.charCodeAt(i);
-  }
-  const byteArray = new Uint8Array(byteNumbers);
-  const blob = new Blob([byteArray], { type: fileType });
-  return new File([blob], fileName, { type: fileType });
-};
 
 export const BookReader: React.FC = () => {
   const {
     currentBook,
+    currentBookFile,
     updateBook,
     currentBook: book,
     isSettingsOpen,
@@ -34,27 +23,26 @@ export const BookReader: React.FC = () => {
     isSidebarOpen,
   } = useAppContext();
 
-  // 从 Base64 数据创建 File 对象
-  const file = useMemo(() => {
-    if (!book || !book.fileData) return null;
-    try {
-      return base64ToFile(book.fileData, book.fileName, book.fileType);
-    } catch (error) {
-      console.error('Base64 转换失败:', error);
-      return null;
-    }
-  }, [book]);
-
   // 目录状态
   const [toc, setToc] = useState<TOC | null>(null);
 
   // 选中的文本
   const [selectedText, setSelectedText] = useState('');
 
+  // 加载状态
+  const [isLoading, setIsLoading] = useState(true);
+
   // 导航状态 - 根据格式选择对应的导航
   const epubNav = useEpubNavigation();
   const pdfNav = usePdfNavigation();
   const textNav = useTextNavigation();
+
+  // 等待文件加载
+  useEffect(() => {
+    if (currentBookFile !== undefined) {
+      setIsLoading(false);
+    }
+  }, [currentBookFile]);
 
   // 根据书籍格式选择当前的导航
   const getCurrentNav = () => {
@@ -177,7 +165,18 @@ export const BookReader: React.FC = () => {
 
   // 渲染对应的阅读器
   const renderReader = () => {
-    if (!book || !file) {
+    if (isLoading) {
+      return (
+        <div className="flex items-center justify-center h-full">
+          <div className="flex flex-col items-center">
+            <div className="w-12 h-12 border-4 border-accent/30 border-t-accent rounded-full animate-spin mb-4"></div>
+            <p className="text-gray-500">正在加载书籍...</p>
+          </div>
+        </div>
+      );
+    }
+
+    if (!book || !currentBookFile) {
       return (
         <div className="flex items-center justify-center h-full">
           <div className="text-center">
@@ -192,7 +191,7 @@ export const BookReader: React.FC = () => {
       case 'epub':
         return (
           <EpubReader
-            file={file}
+            file={currentBookFile}
             currentPage={epubNav.currentPage}
             totalPages={epubNav.totalPages}
             onPageChange={handlePageChange}
@@ -203,7 +202,7 @@ export const BookReader: React.FC = () => {
       case 'pdf':
         return (
           <PdfReader
-            file={file}
+            file={currentBookFile}
             currentPage={pdfNav.currentPage}
             totalPages={pdfNav.totalPages}
             onPageChange={handlePageChange}
@@ -214,7 +213,7 @@ export const BookReader: React.FC = () => {
       case 'mobi':
         return (
           <TextReader
-            file={file}
+            file={currentBookFile}
             format="mobi"
             currentPage={textNav.currentPage}
             totalPages={textNav.totalPages}

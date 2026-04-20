@@ -1,7 +1,8 @@
 import { Book, Bookmark, Note, TranslatorConfig, TOC } from '../types';
+import { indexedDBService } from './indexedDB';
 
 const STORAGE_KEYS = {
-  BOOKS: 'hello_reader_books',
+  BOOKS_METADATA: 'hello_reader_books_metadata',
   BOOKMARKS: 'hello_reader_bookmarks',
   NOTES: 'hello_reader_notes',
   TRANSLATOR_CONFIG: 'hello_reader_translator_config',
@@ -22,87 +23,90 @@ const parseDateFields = <T>(obj: any, dateFields: string[]): T => {
   return parsed as T;
 };
 
-// 迁移旧数据格式到新格式
-const migrateBookData = (book: any): Book | null => {
-  // 检查是否是新格式（有 fileData）
-  if (book.fileData) {
-    return parseDateFields<Book>(book, ['addedAt', 'lastReadAt']);
-  }
-  
-  // 检查是否是旧格式（有 file 或 filePath）
-  if (book.file || book.filePath) {
-    console.warn(`检测到旧格式的图书数据: ${book.title}，需要重新导入`);
-    // 旧格式无法恢复，因为 File 对象无法被序列化
-    // 返回 null 表示需要重新导入
-    return null;
-  }
-  
-  return null;
-};
-
 export const storageService = {
-  // Books
-  getBooks: (): Book[] => {
+  // Books - 使用 IndexedDB 存储文件，localStorage 存储元数据
+  getBooks: async (): Promise<Book[]> => {
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.BOOKS);
-      if (!data) return [];
-      
-      const books = JSON.parse(data);
-      const migratedBooks: Book[] = [];
-      const booksToRemove: string[] = [];
-      
-      books.forEach((book: any) => {
-        const migrated = migrateBookData(book);
-        if (migrated) {
-          migratedBooks.push(migrated);
-        } else {
-          booksToRemove.push(book.id);
-        }
-      });
-      
-      // 如果有旧数据，更新存储
-      if (booksToRemove.length > 0) {
-        console.warn(`移除了 ${booksToRemove.length} 个旧格式的图书数据，请重新导入`);
-        storageService.saveBooks(migratedBooks);
+      // 优先从 IndexedDB 获取
+      const indexedDBBooks = await indexedDBService.getAllBooks();
+      if (indexedDBBooks.length > 0) {
+        return indexedDBBooks.map(book => 
+          parseDateFields<Book>(book, ['addedAt', 'lastReadAt'])
+        );
       }
-      
-      return migratedBooks;
-    } catch {
+
+      // 尝试从 localStorage 获取元数据（向后兼容）
+      const metadata = localStorage.getItem(STORAGE_KEYS.BOOKS_METADATA);
+      if (metadata) {
+        const books = JSON.parse(metadata);
+        return books.map((book: any) => 
+          parseDateFields<Book>(book, ['addedAt', 'lastReadAt'])
+        );
+      }
+
+      return [];
+    } catch (error) {
+      console.error('Failed to get books:', error);
       return [];
     }
   },
 
-  saveBooks: (books: Book[]) => {
-    localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(books));
+  // 获取带文件的图书
+  getBookWithFile: async (bookId: string): Promise<{ book: Book; file: File | null } | null> => {
+    return indexedDBService.getBook(bookId);
   },
 
-  addBook: (book: Book) => {
-    const books = storageService.getBooks();
+  // 添加图书（同步到 IndexedDB 和 localStorage 元数据）
+  addBook: async (book: Book, file: File): Promise<void> => {
+    // 保存到 IndexedDB（包含文件）
+    await indexedDBService.saveBook(book, file);
+    
+    // 同时保存元数据到 localStorage（用于快速访问）
+    const books = await storageService.getBooks();
     const exists = books.find(b => b.id === book.id);
     if (!exists) {
-      books.push(book);
-      storageService.saveBooks(books);
+      const updatedBooks = [...books, book];
+      localStorage.setItem(STORAGE_KEYS.BOOKS_METADATA, JSON.stringify(updatedBooks));
     }
   },
 
-  updateBook: (book: Book) => {
-    const books = storageService.getBooks();
+  // 更新图书元数据
+  updateBook: async (book: Book): Promise<void> => {
+    // 更新 IndexedDB 中的元数据（保留文件）
+    await indexedDBService.updateBookMetadata(book);
+    
+    // 更新 localStorage 中的元数据
+    const books = await storageService.getBooks();
     const index = books.findIndex(b => b.id === book.id);
     if (index !== -1) {
       books[index] = book;
-      storageService.saveBooks(books);
+      localStorage.setItem(STORAGE_KEYS.BOOKS_METADATA, JSON.stringify(books));
     }
   },
 
-  deleteBook: (bookId: string) => {
-    const books = storageService.getBooks().filter(b => b.id !== bookId);
-    storageService.saveBooks(books);
+  // 删除图书
+  deleteBook: async (bookId: string): Promise<void> => {
+    // 从 IndexedDB 删除
+    await indexedDBService.deleteBook(bookId);
+    
+    // 从 localStorage 删除元数据
+    const books = await storageService.getBooks();
+    const updatedBooks = books.filter(b => b.id !== bookId);
+    localStorage.setItem(STORAGE_KEYS.BOOKS_METADATA, JSON.stringify(updatedBooks));
+    
+    // 删除相关数据
     storageService.deleteBookmarksByBook(bookId);
     storageService.deleteNotesByBook(bookId);
     storageService.deleteTOCByBook(bookId);
   },
 
-  // Bookmarks
+  // 同步元数据（用于初始化时）
+  syncMetadata: async (): Promise<void> => {
+    const indexedDBBooks = await indexedDBService.getAllBooks();
+    localStorage.setItem(STORAGE_KEYS.BOOKS_METADATA, JSON.stringify(indexedDBBooks));
+  },
+
+  // Bookmarks - 继续使用 localStorage
   getBookmarks: (): Bookmark[] => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.BOOKMARKS);
@@ -141,7 +145,7 @@ export const storageService = {
     storageService.saveBookmarks(bookmarks);
   },
 
-  // Notes
+  // Notes - 继续使用 localStorage
   getNotes: (): Note[] => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.NOTES);
@@ -189,7 +193,7 @@ export const storageService = {
     storageService.saveNotes(notes);
   },
 
-  // Translator Config
+  // Translator Config - 继续使用 localStorage
   getTranslatorConfig: (): TranslatorConfig | null => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.TRANSLATOR_CONFIG);
@@ -203,7 +207,7 @@ export const storageService = {
     localStorage.setItem(STORAGE_KEYS.TRANSLATOR_CONFIG, JSON.stringify(config));
   },
 
-  // TOC
+  // TOC - 继续使用 localStorage
   getTOCByBook: (bookId: string): TOC | null => {
     try {
       const data = localStorage.getItem(STORAGE_KEYS.TOCS);
@@ -234,5 +238,24 @@ export const storageService = {
     } catch {
       // ignore
     }
+  },
+
+  // 检查存储容量
+  getStorageInfo: async (): Promise<{ usage: number; quota: number; usageMB: string; quotaMB: string }> => {
+    const info = await indexedDBService.getStorageInfo();
+    return {
+      usage: info.usage,
+      quota: info.quota,
+      usageMB: (info.usage / (1024 * 1024)).toFixed(2),
+      quotaMB: (info.quota / (1024 * 1024)).toFixed(2),
+    };
+  },
+
+  // 格式化文件大小显示
+  formatFileSize: (bytes: number): string => {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
   },
 };

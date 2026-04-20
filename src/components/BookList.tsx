@@ -1,36 +1,9 @@
 import React, { useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Book, FileText, Upload, Trash2, BookOpen, Settings } from 'lucide-react';
+import { Book, FileText, Upload, Trash2, BookOpen, Settings, Loader2 } from 'lucide-react';
 import { useAppContext } from '../context/AppContext';
 import { Book as BookType } from '../types';
 import { SettingsPanel } from './SettingsPanel';
-
-// 将 File 转换为 Base64 字符串
-const fileToBase64 = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      // 去掉 data:application/...;base64, 前缀
-      const base64 = result.split(',')[1];
-      resolve(base64);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-};
-
-// 从 Base64 创建 File 对象
-export const base64ToFile = (base64: string, fileName: string, fileType: string): File => {
-  const byteString = atob(base64);
-  const byteNumbers = new Array(byteString.length);
-  for (let i = 0; i < byteString.length; i++) {
-    byteNumbers[i] = byteString.charCodeAt(i);
-  }
-  const byteArray = new Uint8Array(byteNumbers);
-  const blob = new Blob([byteArray], { type: fileType });
-  return new File([blob], fileName, { type: fileType });
-};
 
 export const BookList: React.FC = () => {
   const { 
@@ -41,12 +14,13 @@ export const BookList: React.FC = () => {
     setIsReading,
     isSettingsOpen,
     toggleSettings,
+    isLoadingBooks,
   } = useAppContext();
   const [dragOver, setDragOver] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
 
   const handleFileSelect = async (files: FileList) => {
-    setIsLoading(true);
+    setIsUploading(true);
     try {
       for (const file of Array.from(files)) {
         const extension = file.name.toLowerCase().split('.').pop();
@@ -54,9 +28,6 @@ export const BookList: React.FC = () => {
           alert(`不支持的文件格式: ${file.name}`);
           continue;
         }
-
-        // 转换文件为 Base64
-        const base64Data = await fileToBase64(file);
 
         // 确定文件类型
         let fileType = 'application/octet-stream';
@@ -74,18 +45,18 @@ export const BookList: React.FC = () => {
           addedAt: new Date(),
           totalPages: 0,
           currentPage: 0,
-          fileData: base64Data,
+          fileData: '', // 不再使用 Base64，文件直接存储在 IndexedDB
           fileName: file.name,
           fileType: fileType,
         };
 
-        addBook(book);
+        await addBook(book, file);
       }
     } catch (error) {
       console.error('文件处理错误:', error);
       alert('文件导入失败，请重试');
     } finally {
-      setIsLoading(false);
+      setIsUploading(false);
     }
   };
 
@@ -116,6 +87,12 @@ export const BookList: React.FC = () => {
   const handleOpenBook = (book: BookType) => {
     setCurrentBook(book);
     setIsReading(true);
+  };
+
+  const handleDeleteBook = async (book: BookType) => {
+    if (confirm(`确定要删除《${book.title}》吗？`)) {
+      await deleteBook(book.id);
+    }
   };
 
   const formatFileSize = (bytes: number): string => {
@@ -155,11 +132,11 @@ export const BookList: React.FC = () => {
             dragOver
               ? 'border-accent bg-accent/5'
               : 'border-gray-300 hover:border-accent hover:bg-gray-50'
-          }`}
+          } ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          onClick={() => document.getElementById('file-input')?.click()}
+          onClick={() => !isUploading && document.getElementById('file-input')?.click()}
         >
           <input
             id="file-input"
@@ -169,17 +146,33 @@ export const BookList: React.FC = () => {
             className="hidden"
             onChange={handleInputChange}
           />
-          <Upload className={`w-12 h-12 mx-auto mb-4 ${dragOver ? 'text-accent' : 'text-gray-400'}`} />
-          <p className="text-lg font-medium text-gray-700 mb-2">
-            拖拽文件到这里，或点击选择文件
-          </p>
-          <p className="text-sm text-gray-500">
-            支持的格式：EPUB、PDF、MOBI
-          </p>
+          {isUploading ? (
+            <div className="flex flex-col items-center">
+              <Loader2 className="w-12 h-12 mx-auto mb-4 text-accent animate-spin" />
+              <p className="text-lg font-medium text-gray-700">正在上传文件...</p>
+            </div>
+          ) : (
+            <>
+              <Upload className={`w-12 h-12 mx-auto mb-4 ${dragOver ? 'text-accent' : 'text-gray-400'}`} />
+              <p className="text-lg font-medium text-gray-700 mb-2">
+                拖拽文件到这里，或点击选择文件
+              </p>
+              <p className="text-sm text-gray-500">
+                支持的格式：EPUB、PDF、MOBI
+              </p>
+            </>
+          )}
         </div>
 
         {/* Books Grid */}
-        {books.length > 0 ? (
+        {isLoadingBooks ? (
+          <div className="flex items-center justify-center py-16">
+            <div className="flex flex-col items-center">
+              <Loader2 className="w-12 h-12 text-accent animate-spin mb-4" />
+              <p className="text-gray-500">正在加载书架...</p>
+            </div>
+          </div>
+        ) : books.length > 0 ? (
           <div>
             <h2 className="text-xl font-semibold text-gray-800 mb-4">
               我的书架 ({books.length})
@@ -246,11 +239,7 @@ export const BookList: React.FC = () => {
                           <BookOpen className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => {
-                            if (confirm(`确定要删除《${book.title}》吗？`)) {
-                              deleteBook(book.id);
-                            }
-                          }}
+                          onClick={() => handleDeleteBook(book)}
                           className="p-1.5 rounded-lg hover:bg-red-50 text-gray-500 hover:text-red-500 transition-colors"
                           title="删除"
                         >
@@ -279,6 +268,7 @@ export const BookList: React.FC = () => {
           </div>
         )}
       </div>
+
       {/* 设置面板 */}
       {isSettingsOpen && (
         <SettingsPanel onClose={toggleSettings} />

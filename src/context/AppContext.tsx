@@ -5,6 +5,7 @@ import { storageService } from '../services/storage';
 interface AppContextType {
   books: Book[];
   currentBook: Book | null;
+  currentBookFile: File | null;
   bookmarks: Bookmark[];
   notes: Note[];
   translatorConfig: TranslatorConfig | null;
@@ -17,13 +18,14 @@ interface AppContextType {
   selectedText: string;
   translationResult: string | null;
   isTranslating: boolean;
+  isLoadingBooks: boolean;
   fontSize: number;
   fontFamily: string;
   backgroundColor: string;
   textColor: string;
-  addBook: (book: Book) => void;
-  updateBook: (book: Book) => void;
-  deleteBook: (bookId: string) => void;
+  addBook: (book: Book, file: File) => Promise<void>;
+  updateBook: (book: Book) => Promise<void>;
+  deleteBook: (bookId: string) => Promise<void>;
   setCurrentBook: (book: Book | null) => void;
   addBookmark: (bookmark: Bookmark) => void;
   deleteBookmark: (bookmarkId: string) => void;
@@ -43,13 +45,15 @@ interface AppContextType {
   setFontFamily: (family: string) => void;
   setBackgroundColor: (color: string) => void;
   setTextColor: (color: string) => void;
+  refreshBooks: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [books, setBooks] = useState<Book[]>([]);
-  const [currentBook, setCurrentBook] = useState<Book | null>(null);
+  const [currentBook, setCurrentBookState] = useState<Book | null>(null);
+  const [currentBookFile, setCurrentBookFile] = useState<File | null>(null);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [translatorConfig, setTranslatorConfig] = useState<TranslatorConfig | null>(null);
@@ -62,6 +66,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [selectedText, setSelectedText] = useState('');
   const [translationResult, setTranslationResult] = useState<string | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isLoadingBooks, setIsLoadingBooks] = useState(false);
   
   // 阅读设置
   const [fontSize, setFontSizeState] = useState<number>(18);
@@ -69,37 +74,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [backgroundColor, setBackgroundColorState] = useState<string>('#F5F5DC');
   const [textColor, setTextColorState] = useState<string>('#333333');
 
+  // 刷新图书列表
+  const refreshBooks = async () => {
+    setIsLoadingBooks(true);
+    try {
+      const storedBooks = await storageService.getBooks();
+      setBooks(storedBooks);
+    } finally {
+      setIsLoadingBooks(false);
+    }
+  };
+
   // 初始化数据
   useEffect(() => {
-    const storedBooks = storageService.getBooks();
+    refreshBooks();
+    
+    // 书签、笔记、翻译配置是同步的
     const storedBookmarks = storageService.getBookmarks();
     const storedNotes = storageService.getNotes();
     const storedConfig = storageService.getTranslatorConfig();
 
-    setBooks(storedBooks);
     setBookmarks(storedBookmarks);
     setNotes(storedNotes);
     setTranslatorConfig(storedConfig);
   }, []);
 
-  const addBook = (book: Book) => {
-    storageService.addBook(book);
-    setBooks(prev => [...prev, book]);
-  };
-
-  const updateBook = (book: Book) => {
-    storageService.updateBook(book);
-    setBooks(prev => prev.map(b => b.id === book.id ? book : b));
-    if (currentBook?.id === book.id) {
-      setCurrentBook(book);
+  // 设置当前图书（同时加载文件）
+  const setCurrentBook = async (book: Book | null) => {
+    setCurrentBookState(book);
+    
+    if (book) {
+      // 从 IndexedDB 加载文件
+      const bookWithFile = await storageService.getBookWithFile(book.id);
+      if (bookWithFile) {
+        setCurrentBookFile(bookWithFile.file);
+      } else {
+        setCurrentBookFile(null);
+      }
+    } else {
+      setCurrentBookFile(null);
     }
   };
 
-  const deleteBook = (bookId: string) => {
-    storageService.deleteBook(bookId);
-    setBooks(prev => prev.filter(b => b.id !== bookId));
+  const addBook = async (book: Book, file: File) => {
+    await storageService.addBook(book, file);
+    await refreshBooks();
+  };
+
+  const updateBook = async (book: Book) => {
+    await storageService.updateBook(book);
+    setBooks(prev => prev.map(b => b.id === book.id ? book : b));
+    if (currentBook?.id === book.id) {
+      setCurrentBookState(book);
+    }
+  };
+
+  const deleteBook = async (bookId: string) => {
+    await storageService.deleteBook(bookId);
+    await refreshBooks();
     if (currentBook?.id === bookId) {
-      setCurrentBook(null);
+      setCurrentBookState(null);
+      setCurrentBookFile(null);
       setIsReading(false);
     }
   };
@@ -213,6 +248,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const value: AppContextType = {
     books,
     currentBook,
+    currentBookFile,
     bookmarks,
     notes,
     translatorConfig,
@@ -225,6 +261,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     selectedText,
     translationResult,
     isTranslating,
+    isLoadingBooks,
     fontSize,
     fontFamily,
     backgroundColor,
@@ -251,6 +288,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setFontFamily,
     setBackgroundColor,
     setTextColor,
+    refreshBooks,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
